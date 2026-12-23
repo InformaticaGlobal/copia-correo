@@ -6,7 +6,24 @@ Hecha por [Thebits](https://thebits.net) para los clientes de su hosting. **Libr
 
 ![Pantalla de inicio](docs/capturas/inicio.png)
 
-## Instalar o actualizar
+## Limpiar el servidor desde este fork
+
+Para usar esta función, descarga el [código del fork](https://github.com/InformaticaGlobal/copia-correo/archive/refs/heads/main.zip), descomprímelo y abre PowerShell en la carpeta que contiene `app.py`. Con Python 3.12 y WebView2 instalados, ejecuta
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python -m pip install pywebview==6.2.1
+.venv\Scripts\python app.py
+```
+
+1. Haz una copia completa y conserva otra copia independiente antes de eliminar mensajes.
+2. En **Limpiar servidor**, elige una carpeta exacta o **Todo el buzón**. Esta última opción incluye subcarpetas, enviados, borradores, spam y papelera si son accesibles por IMAP.
+3. Combina fecha de entrega (día de INTERNALDATE en el servidor, ambos extremos incluidos), remitente, asunto y tamaño mínimo. **Anteriores a un año** excluye el aniversario de hoy. Los campos vacíos no restringen la selección.
+4. Revisa las cantidades por carpeta. La vista previa caduca en 15 minutos. El borrado manual puede ser definitivo. Las copias programadas nunca limpian el servidor.
+5. Tras confirmar, la aplicación vuelve a descargar por lotes los mensajes seleccionados para comparar su SHA-256 con la copia local. Usa UID EXPUNGE (UIDPLUS o IMAP4rev2). Si hay un corte, revisa los mensajes pendientes, que podrían haber quedado marcados para borrar. Detener no deshace los lotes terminados.
+6. Repite la copia para actualizar el estado de los mensajes. Los EML se conservan. Algunos proveedores archivan al quitar etiquetas o retienen correo en la papelera, por lo que la reducción de cuota puede diferir del tamaño estimado.
+
+## Instalar o actualizar la versión original (sin la limpieza del fork)
 
 Abre **PowerShell** y pega:
 

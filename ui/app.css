@@ -40,7 +40,7 @@ h1 em { font-family: var(--tb-font-serif); font-weight: 400; }
 
 /* Formulario */
 label.campo { display: block; font-size: var(--tb-text-sm); font-weight: 600; margin-bottom: 14px; }
-input[type=search], input[type=email], input[type=text], input[type=password], input[type=time], select { display: block; width: 100%; margin-top: 6px; padding: 11px 18px; border: 1px solid var(--tb-gray-500); border-radius: 999px; background: var(--tb-white); font-weight: 400; font-size: 1rem; }
+input[type=search], input[type=email], input[type=text], input[type=password], input[type=time], input[type=date], input[type=number], select { display: block; width: 100%; margin-top: 6px; padding: 11px 18px; border: 1px solid var(--tb-gray-500); border-radius: 999px; background: var(--tb-white); font-weight: 400; font-size: 1rem; }
 .pegado { display: flex; gap: 8px; margin-top: 6px; }
 .pegado input { margin: 0; }
 .clave { display: block; position: relative; margin-top: 6px; }

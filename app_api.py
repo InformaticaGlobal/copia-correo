@@ -1,4 +1,7 @@
 """Lo que la ventana puede pedir. Sin nada de ventanas, para poder probarlo."""
+import secrets
+import time
+import limpieza
 import hashlib
 import imaplib
 import json
@@ -187,6 +190,7 @@ class Api:
         self._parar = threading.Event()
         self._cerrojo = threading.Lock()
         self._ventana = None
+        self._plan = None
 
     def _reprogramar(self):
         """Al abrir: si reinstalar borró las tareas, las copias automáticas vuelven."""
@@ -595,6 +599,64 @@ class Api:
         return self._lanzar({"tipo": "restauracion", "correo": correo}, funcion)
 
     # --- dentro de la copia --------------------------------------------------
+    def carpetas_limpieza(self, ident):
+        b = bz.buscar(ident)
+        if not b:
+            return {"error": "Buzón desconocido."}
+        try:
+            raiz = ruta_larga(bz.carpeta_de(b))
+            datos = json.loads((raiz / "resumen.json").read_text("utf-8"))
+            if datos["completo"]:
+                return {"lista": [{"id": f["directorio"], "nombre": f["carpeta"]}
+                                  for f in datos["carpetas"]]}
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        return {"error": "Haz una copia completa antes de limpiar."}
+
+    def limpiar(self, ident, filtros=None, token="", clave=""):
+        b = bz.buscar(ident)
+        if not b:
+            return {"error": "Buzón desconocido."}
+        raiz = ruta_larga(bz.carpeta_de(b))
+        identidad = (ident, b["servidor"], b["puerto"], b["usuario"], str(raiz))
+        clave = clave or clave_guardada(b, self._claves)
+        if not clave:
+            return {"falta_clave": True}
+
+        def funcion(progreso, parar):
+            anterior, self._plan = self._plan, None
+            resultado = {"borrados": 0, "pendientes": 0}
+            try:
+                if token:
+                    if (not anterior or anterior[:2] != (identidad, token)
+                            or time.monotonic() > anterior[2]):
+                        raise limpieza.Riesgo("Repite la vista previa. La autorización ha caducado.")
+                    progreso({"total": sum(len(e) for _, e in anterior[3].values())})
+                with bz.bloqueo(ident):
+                    sesion = abrir_sesion(b, clave, self._conexion)
+                    try:
+                        if token:
+                            limpieza.ejecutar(sesion, raiz, anterior[3], resultado, progreso, parar)
+                        else:
+                            plan, filas = limpieza.candidatas(sesion, raiz, filtros, progreso, parar)
+                            llave = secrets.token_hex(16)
+                            self._plan = (identidad, llave, time.monotonic() + 900, plan)
+                            resultado.update(filas=filas, token=llave)
+                            if not b["recordar"]:
+                                self._claves[ident] = clave
+                    finally:
+                        sesion.cerrar()
+            except (limpieza.Riesgo, Aviso, bz.Ocupado) as error:
+                resultado["error"] = str(error)
+            except Exception:
+                log.exception("limpieza")
+                resultado["error"] = "Se interrumpió la operación. Revisa la conexión y la copia."
+            return resultado
+
+        return self._lanzar({"tipo": "borrado" if token else "revision", "id": ident,
+                             "correo": b["correo"]}, funcion)
+
+
     def buscar(self, datos):
         origen = ruta_larga(str(datos.get("carpeta", "")))
         if not str(datos.get("carpeta", "")) or not any(origen.glob("*/carpeta.json")):

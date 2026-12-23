@@ -125,6 +125,7 @@ function tarjeta(b) {
         ${u && u.clave_mal ? `<button class="btn claro" data-accion="ajustes" data-id="${b.id}">Cambiar contraseña</button>` : ''}
         <button class="btn claro" data-accion="restaurar" data-id="${b.id}">Restaurar</button>
         ${b.guardados != null || u ? `<button class="btn claro" data-accion="buscar" data-id="${b.id}">Buscar correos</button>` : ''}
+        ${b.guardados != null ? `<button class="enlace" data-accion="limpiar" data-id="${b.id}">Limpiar servidor</button>` : ''}
         <button class="enlace" data-accion="ajustes" data-id="${b.id}">Ajustes</button>
         ${u ? `<button class="enlace" data-accion="abrir" data-id="${b.id}">Abrir carpeta</button>
         <button class="enlace" data-accion="comprobar" data-id="${b.id}">Comprobar copia</button>` : ''}
@@ -255,6 +256,7 @@ async function copiar(id) {
 
 async function trabajo() {
   const t0 = await api.estado_trabajo(), todos = t0.tipo === 'todos', copia = todos || t0.tipo === 'copia', repaso = t0.tipo === 'comprobacion';
+  if (['revision', 'borrado'].includes(t0.tipo)) return progresoLimpieza({}, '');
   pinta(`<h1>${repaso ? 'Comprobando tu <em>copia</em>' : copia ? 'Copiando tu <em>correo</em>' : 'Devolviendo tu <em>correo</em>'}</h1>
     <p class="sub" id="quien">${esc(t0.correo)}</p>
     <div class="firma" aria-hidden="true"><div class="relleno" id="relleno"></div></div>
@@ -564,6 +566,7 @@ document.addEventListener('click', async e => {
   else if (accion === 'restaurar') restaurar(id);
   else if (accion === 'reintentar') restaurar(null, intento || undefined);
   else if (accion === 'ajustes') ajustes(id);
+  else if (accion === 'limpiar') limpieza(id);
   else if (accion === 'buscar') explorar(id);
   else if (accion === 'detalles') detalles(id, b);
   else if (accion === 'todos') { b.disabled = true; const r = await api.copiar_todos(); if (r.error) { b.disabled = false; b.textContent = r.error; } else trabajo(); }
@@ -613,3 +616,101 @@ async function arrancar() {
 }
 window.addEventListener('pywebviewready', arrancar);
 arrancar();
+
+async function limpieza(id, prev = {}) {
+  const b = datos.buzones.find(x => x.id === id);
+  const r = await api.carpetas_limpieza(id);
+  if (r.error) return preguntar('Limpieza no disponible', r.error, 'Cerrar', false, '');
+  pinta(`${VOLVER}<h1>Limpiar el <em>servidor</em></h1>
+    <p class="sub">${esc(b.correo)} · Se conservan las copias locales.</p>
+    <form class="tarjeta" id="filtros">
+      <label class="campo">Carpeta<select name="carpeta" required>
+        <option value="">Elige el alcance</option><option value="*">Todo el buzón, incluidas Papelera y Enviados</option>
+        ${r.lista.map(f => `<option value="${esc(f.id)}">${esc(f.nombre)}</option>`).join('')}
+      </select></label>
+      <p>Fecha de entrega en el servidor (ambos días incluidos)</p>
+      <div class="fila">
+        <label class="campo">Desde<input type="date" name="desde"></label>
+        <label class="campo">Hasta<input type="date" name="hasta"></label>
+        <button class="enlace" type="button" id="anterior">Anteriores a un año</button>
+      </div>
+      <label class="campo">Remitente contiene<input name="de" type="text" placeholder="Nombre, dirección o dominio"></label>
+      <label class="campo">Asunto contiene<input name="asunto" type="text"></label>
+      <label class="campo">Tamaño mínimo en KiB<input name="kb" type="number" min="0" step="1"></label>
+      <p class="quieta">Los filtros se combinan. Si los dejas vacíos, se revisarán todos los mensajes del ámbito elegido.</p>
+      <button class="btn naranja" type="submit">Ver coincidencias sin borrar</button>
+    </form>`);
+  const form = $('filtros');
+  $('anterior').onclick = () => {
+    const hoy = new Date();
+    const corte = new Date(Date.UTC(hoy.getFullYear() - 1, hoy.getMonth(), hoy.getDate() - 1));
+    form.elements.desde.value = '';
+    form.elements.hasta.value = corte.toISOString().slice(0, 10);
+  };
+  for (const [k, v] of Object.entries(prev)) form.elements.namedItem(k).value = v;
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const filtros = Object.fromEntries(new FormData(form));
+    if (filtros.desde && filtros.hasta && filtros.desde > filtros.hasta)
+      return preguntar('Revisa las fechas', 'La fecha inicial supera a la final.', 'Cerrar', false, '');
+    const alcance = form.elements.carpeta.selectedOptions[0].textContent;
+    const resumen = [alcance, filtros.desde && 'Desde ' + filtros.desde, filtros.hasta && 'Hasta ' + filtros.hasta,
+      filtros.de && 'De contiene ' + filtros.de, filtros.asunto && 'Asunto contiene ' + filtros.asunto,
+      filtros.kb && filtros.kb + ' KiB o más'].filter(Boolean).join(' · ');
+    await iniciarLimpieza(id, filtros, resumen);
+  };
+}
+
+async function iniciarLimpieza(id, filtros, resumen, token = '') {
+  let r = await api.limpiar(id, filtros, token);
+  if (r.falta_clave) {
+    const clave = await preguntar('Contraseña', 'Escribe la del buzón para continuar.', 'Continuar', true);
+    if (!clave) return;
+    r = await api.limpiar(id, filtros, token, clave);
+  }
+  if (r.error) return preguntar('No se pudo iniciar', r.error, 'Cerrar', false, '');
+  progresoLimpieza(filtros, resumen);
+}
+
+async function progresoLimpieza(filtros, resumen) {
+  const t = await api.estado_trabajo(), borrar = t.tipo === 'borrado';
+  pinta(`<h1>${borrar ? 'Limpiando el servidor' : 'Revisando la copia'}</h1>
+    <p class="sub">${esc(t.correo)}</p><p id="avance" role="status"></p>
+    <button class="btn claro" id="detener">Detener</button>
+    <p class="quieta">${borrar ? 'Se comprueba el contenido antes de borrar. Detener no deshace los lotes anteriores.' : 'No se borrará ningún mensaje durante la revisión.'}</p>`);
+  $('detener').onclick = () => { $('detener').disabled = true; api.cancelar(); };
+  async function actualizar() {
+    const estado = await api.estado_trabajo();
+    if (estado.activo) {
+      $('avance').textContent = estado.carpeta + (borrar ? ' · ' + miles(estado.hechos) + ' de ' + miles(estado.total) : '');
+      sondeo = setTimeout(actualizar, 400);
+      return;
+    }
+    const r = estado.resultado;
+    if (borrar || !r.filas) {
+      pinta(`${VOLVER}<h1>${r.error || r.problemas ? 'Operación interrumpida' : 'Limpieza terminada'}</h1>
+        <p class="sub">${esc(t.correo)}</p>
+        <div class="tarjeta"><p>${esc(r.error || r.problemas || '')}</p>
+        ${borrar ? `<p>Eliminaciones confirmadas en las carpetas: ${miles(r.borrados)}.</p>
+          ${r.pendientes ? `<p class="error">Hay ${miles(r.pendientes)} mensajes sin confirmar. Revisa el servidor antes de repetir.</p>` : ''}
+          <p>La copia local sigue intacta. Haz otra copia para actualizar el estado de los mensajes.</p>` : ''}
+        </div>`);
+      return;
+    }
+    const n = r.filas.reduce((s, f) => s + f.n, 0);
+    const bytes = r.filas.reduce((s, f) => s + f.bytes, 0);
+    pinta(`${VOLVER}<h1>Revisar antes de <em>borrar</em></h1>
+      <p class="sub">${esc(t.correo)}</p><div class="tarjeta">
+      <p>${esc(resumen)}</p><h2>${plural(n, 'mensaje', 'mensajes')} · ${(bytes / 1e6).toLocaleString('es-ES', {maximumFractionDigits: 2})} MB</h2>
+      ${r.filas.map(f => `<p><b>${esc(f.nombre)}</b> · ${miles(f.n)} de ${miles(f.total)}${f.omitidos ? ' · sin verificar o ya marcados: ' + miles(f.omitidos) : ''}</p>`).join('')}
+      <p class="quieta">Solo se incluyen mensajes con copia comprobada. El tamaño es orientativo. En Gmail y otros servicios con etiquetas, quitar mensajes de una carpeta puede archivarlos sin liberar cuota.</p>
+      <div class="fila"><button class="btn claro" id="editar">Cambiar filtros</button>
+      ${n ? '<button class="btn naranja" id="eliminar">Borrar del servidor…</button>' : ''}</div></div>`);
+    $('editar').onclick = () => limpieza(t.id, filtros);
+    if (n) $('eliminar').onclick = async () => {
+      if (await preguntar('¿Borrar definitivamente?', `Se eliminarán ${miles(n)} mensajes de ${t.correo}. ${resumen}. Esta operación puede ser irreversible. Se conservarán los EML locales.`, 'Sí, borrar del servidor'))
+        iniciarLimpieza(t.id, filtros, resumen, r.token);
+    };
+  }
+  actualizar();
+}

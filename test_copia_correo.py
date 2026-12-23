@@ -38,6 +38,7 @@ class Manejador(socketserver.StreamRequestHandler):
             orden = orden.upper()
             if orden == "CAPABILITY":
                 self.responder("* CAPABILITY IMAP4rev1"
+                               + (" UIDPLUS" if self.server.uidplus else "")
                                + (" X-GM-EXT-1" if self.server.gmail else ""))
             elif orden == "LIST":
                 for nombre in carpetas:
@@ -77,7 +78,19 @@ class Manejador(socketserver.StreamRequestHandler):
                 if sub.upper() == "SEARCH" and self.server.rechaza_search:
                     self.responder(f"{etiqueta} NO ocupado")
                     continue
-                if sub.upper() == "SEARCH":
+                if sub == "STORE":
+                    uids, flags = args.split(" ", 1)
+                    self.server.ordenes.append((actual, sub, uids, flags))
+                    self.server.marcados.update((actual, int(u)) for u in uids.split(","))
+                elif sub == "EXPUNGE":
+                    self.server.ordenes.append((actual, sub, args))
+                    self.server.eliminados.update(self.server.marcados.intersection(
+                        (actual, int(u)) for u in args.split(",")))
+                elif sub == "SEARCH" and args.startswith("UID "):
+                    vivos = [u for u in args[4:].split(",")
+                             if (actual, int(u)) not in self.server.eliminados]
+                    self.responder("* SEARCH" + (" " + " ".join(vivos) if vivos else ""))
+                elif sub.upper() == "SEARCH":
                     self.responder("* SEARCH " + " ".join(map(str, range(1, len(mensajes) + 1))))
                 else:
                     uids, que = args.split(" ", 1)
@@ -121,6 +134,9 @@ class Servidor(socketserver.ThreadingTCPServer):
         self.separador = "."
         self.validez = 7
         self.gmail = False
+        self.uidplus = False
+        self.marcados = set()
+        self.eliminados = set()
         self.veneno = None
         self.rechaza_search = self.rechaza_marcas = False
         self.rechaza_cuerpo = None
